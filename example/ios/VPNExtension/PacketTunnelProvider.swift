@@ -28,6 +28,22 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     
     static var connectionIndex = 0;
     static var timeOutEnabled = true;
+
+    // Chien de garde : coupe le tunnel quand l'app meurt sans prévenir (crash, tuée
+    // depuis le sélecteur d'apps). Le plugin openvpn_flutter (OpenVPN.startWatchdog)
+    // écrit ces clés dans l'UserDefaults de l'App Group : signal de vie toutes les 10 s.
+    // Valeurs par défaut identiques à VpnWatchdogConfig côté Dart.
+    static let watchdogEnabledKey = "watchdog_enabled"
+    static let watchdogHeartbeatKey = "watchdog_heartbeat_ms"
+    static let watchdogCheckIntervalKey = "watchdog_check_interval_ms"
+    static let watchdogStaleAfterKey = "watchdog_stale_after_ms"
+    static let watchdogStartupGraceKey = "watchdog_startup_grace_ms"
+    static let watchdogDefaultCheckIntervalMs = 15_000
+    static let watchdogDefaultStaleAfterMs = 35_000
+    static let watchdogDefaultStartupGraceMs = 60_000
+
+    private var watchdogTimer: DispatchSourceTimer?
+    private var watchdogArmedAtMs: Int64 = 0
     
     func loadProviderManager(completion:@escaping (_ error : Error?) -> Void)  {
         NETunnelProviderManager.loadAllFromPreferences { (managers, error)  in
@@ -89,7 +105,62 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             self?.vpnAdapter.reconnect(afterTimeInterval: 5)
         }
         startHandler = completionHandler
+        startWatchdog()
         vpnAdapter.connect(using: packetFlow)
+    }
+
+    /// Règle identique au Dart (vpnWatchdogShouldCut) : instants en millisecondes.
+    static func watchdogShouldCut(nowMs: Int64, armedAtMs: Int64, lastHeartbeatMs: Int64?,
+                                  staleAfterMs: Int64, startupGraceMs: Int64) -> Bool {
+        if nowMs - armedAtMs < startupGraceMs { return false }
+        guard let lastHeartbeatMs = lastHeartbeatMs else { return true }
+        return nowMs - lastHeartbeatMs > staleAfterMs
+    }
+
+    private static func nowMs() -> Int64 {
+        return Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    private func watchdogSetting(_ defaults: UserDefaults?, _ key: String, _ fallback: Int) -> Int {
+        let value = defaults?.integer(forKey: key) ?? 0
+        return value > 0 ? value : fallback
+    }
+
+    private func startWatchdog() {
+        stopWatchdog()
+        let intervalMs = watchdogSetting(UserDefaults(suiteName: groupIdentifier),
+                                         PacketTunnelProvider.watchdogCheckIntervalKey,
+                                         PacketTunnelProvider.watchdogDefaultCheckIntervalMs)
+        watchdogArmedAtMs = PacketTunnelProvider.nowMs()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + .milliseconds(intervalMs),
+                       repeating: .milliseconds(intervalMs), leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in self?.checkWatchdog() }
+        timer.resume()
+        watchdogTimer = timer
+    }
+
+    private func stopWatchdog() {
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
+    }
+
+    private func checkWatchdog() {
+        let defaults = UserDefaults(suiteName: groupIdentifier)
+        guard defaults?.bool(forKey: PacketTunnelProvider.watchdogEnabledKey) == true else { return }
+        let lastHeartbeatMs = (defaults?.object(forKey: PacketTunnelProvider.watchdogHeartbeatKey) as? NSNumber)?.int64Value
+        let staleAfterMs = watchdogSetting(defaults, PacketTunnelProvider.watchdogStaleAfterKey,
+                                           PacketTunnelProvider.watchdogDefaultStaleAfterMs)
+        let startupGraceMs = watchdogSetting(defaults, PacketTunnelProvider.watchdogStartupGraceKey,
+                                             PacketTunnelProvider.watchdogDefaultStartupGraceMs)
+        guard PacketTunnelProvider.watchdogShouldCut(nowMs: PacketTunnelProvider.nowMs(),
+                                                     armedAtMs: watchdogArmedAtMs,
+                                                     lastHeartbeatMs: lastHeartbeatMs,
+                                                     staleAfterMs: Int64(staleAfterMs),
+                                                     startupGraceMs: Int64(startupGraceMs)) else { return }
+        os_log("Watchdog: no heartbeat from app, stopping tunnel", type: .error)
+        // Le minuteur est arrêté par stopTunnel, appelé en retour par le système.
+        cancelTunnelWithError(nil)
     }
     
     @objc func stopVPN() {
@@ -102,6 +173,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         stopHandler = completionHandler
+        stopWatchdog()
         if vpnReachability.isTracking {
             vpnReachability.stopTracking()
         }

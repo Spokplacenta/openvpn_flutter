@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import de.blinkt.openvpn.OnVPNStatusChangeListener;
 import de.blinkt.openvpn.VPNHelper;
 import de.blinkt.openvpn.core.OpenVPNService;
+import de.blinkt.openvpn.core.OpenVPNThread;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 import io.flutter.embedding.engine.plugins.activity.ActivityAware;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
@@ -39,6 +40,14 @@ public class OpenVPNFlutterPlugin implements FlutterPlugin, ActivityAware {
     private static ArrayList<String> bypassPackages;
     @SuppressLint("StaticFieldLeak")
     private static VPNHelper vpnHelper;
+    // Statique : survit au moteur Flutter qui l'a armé (c'est sa mort qu'on surveille).
+    private static final VpnWatchdog watchdog = new VpnWatchdog(() -> {
+        if (vpnHelper != null) {
+            vpnHelper.stopVPN();
+        } else {
+            OpenVPNThread.stop();
+        }
+    });
     private Activity activity;
 
     Context mContext;
@@ -96,6 +105,7 @@ public class OpenVPNFlutterPlugin implements FlutterPlugin, ActivityAware {
                     if (vpnHelper == null)
                         result.error("-1", "VPNEngine need to be initialize", "");
 
+                    watchdog.stop();
                     vpnHelper.stopVPN();
                     updateStage("disconnected");
                     break;
@@ -129,6 +139,21 @@ public class OpenVPNFlutterPlugin implements FlutterPlugin, ActivityAware {
                         return;
                     }
                     result.success(updateVPNStages());
+                    break;
+                case "watchdog_start":
+                    watchdog.start(
+                            call.<Number>argument("checkIntervalMs").longValue(),
+                            call.<Number>argument("staleAfterMs").longValue(),
+                            call.<Number>argument("startupGraceMs").longValue());
+                    result.success(null);
+                    break;
+                case "watchdog_heartbeat":
+                    watchdog.heartbeat();
+                    result.success(null);
+                    break;
+                case "watchdog_stop":
+                    watchdog.stop();
+                    result.success(null);
                     break;
                 case "request_permission":
                     final Intent request = VpnService.prepare(activity);

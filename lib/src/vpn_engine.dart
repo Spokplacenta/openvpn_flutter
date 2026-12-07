@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'model/vpn_status.dart';
+import 'vpn_watchdog.dart';
 import 'windows_binary_manager.dart';
 import 'windows_driver_manager.dart';
 
@@ -58,6 +59,9 @@ class OpenVPN {
   ///I know it was bad practice, but this is the only way to avoid android status duration having long delay
   Timer? _vpnStatusTimer;
   Timer? _windowsStageTimer;
+
+  ///Timer emitting the watchdog heartbeat (null while the watchdog is off)
+  Timer? _watchdogHeartbeatTimer;
 
   ///To indicate the engine already initialize
   bool initialized = false;
@@ -183,8 +187,41 @@ class OpenVPN {
     }
   }
 
+  ///Arm the tunnel watchdog (Android, iOS; no-op elsewhere).
+  ///
+  ///While armed, this engine sends a heartbeat every
+  ///[VpnWatchdogConfig.heartbeatInterval]; the VPN side stops the tunnel when
+  ///the last heartbeat is older than [VpnWatchdogConfig.staleAfter], i.e. when
+  ///the app died without calling [disconnect]. Off by default.
+  ///
+  ///iOS: the Network Extension must implement the check (see README).
+  Future<void> startWatchdog(
+      {VpnWatchdogConfig config = const VpnWatchdogConfig()}) async {
+    if (!(Platform.isAndroid || Platform.isIOS)) return;
+    config.validate();
+    _watchdogHeartbeatTimer?.cancel();
+    _watchdogHeartbeatTimer =
+        Timer.periodic(config.heartbeatInterval, (_) => _sendHeartbeat());
+    await _channelControl.invokeMethod("watchdog_start", config.toArguments());
+  }
+
+  ///Disarm the tunnel watchdog (also done by [disconnect]).
+  Future<void> stopWatchdog() async {
+    if (!(Platform.isAndroid || Platform.isIOS)) return;
+    _watchdogHeartbeatTimer?.cancel();
+    _watchdogHeartbeatTimer = null;
+    await _channelControl.invokeMethod("watchdog_stop");
+  }
+
+  void _sendHeartbeat() {
+    _channelControl.invokeMethod("watchdog_heartbeat").catchError((_) {});
+  }
+
   ///Disconnect from VPN
   void disconnect() {
+    if (_watchdogHeartbeatTimer != null) {
+      stopWatchdog().catchError((_) {});
+    }
     _tempDateTime = null;
     _channelControl.invokeMethod("disconnect");
     _windowsStageTimer?.cancel();

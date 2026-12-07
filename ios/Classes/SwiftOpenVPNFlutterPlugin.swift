@@ -65,6 +65,7 @@ public class SwiftOpenVPNFlutterPlugin: NSObject, FlutterPlugin {
                 self.initialized = true
                 break;
             case "disconnect":
+                SwiftOpenVPNFlutterPlugin.utils.stopWatchdog()
                 SwiftOpenVPNFlutterPlugin.utils.stopVPN()
                 break;
             case "connect":
@@ -92,6 +93,22 @@ public class SwiftOpenVPNFlutterPlugin: NSObject, FlutterPlugin {
                                             details: success?.localizedDescription))
                     }
                 })
+                break;
+            case "watchdog_start":
+                let args = call.arguments as? [String: Any]
+                SwiftOpenVPNFlutterPlugin.utils.startWatchdog(
+                    checkIntervalMs: (args?["checkIntervalMs"] as? NSNumber)?.intValue ?? 15000,
+                    staleAfterMs: (args?["staleAfterMs"] as? NSNumber)?.intValue ?? 35000,
+                    startupGraceMs: (args?["startupGraceMs"] as? NSNumber)?.intValue ?? 60000)
+                result(nil)
+                break;
+            case "watchdog_heartbeat":
+                SwiftOpenVPNFlutterPlugin.utils.watchdogHeartbeat()
+                result(nil)
+                break;
+            case "watchdog_stop":
+                SwiftOpenVPNFlutterPlugin.utils.stopWatchdog()
+                result(nil)
                 break;
             case "dispose":
                 self.initialized = false
@@ -263,6 +280,34 @@ class VPNUtils {
         self.providerManager.connection.stopVPNTunnel();
     }
     
+    // Chien de garde : l'extension (PacketTunnelProvider de l'app) lit ces clés dans
+    // l'UserDefaults de l'App Group et coupe le tunnel si le signal de vie est périmé.
+    static let watchdogEnabledKey = "watchdog_enabled"
+    static let watchdogHeartbeatKey = "watchdog_heartbeat_ms"
+    static let watchdogCheckIntervalKey = "watchdog_check_interval_ms"
+    static let watchdogStaleAfterKey = "watchdog_stale_after_ms"
+    static let watchdogStartupGraceKey = "watchdog_startup_grace_ms"
+
+    func startWatchdog(checkIntervalMs: Int, staleAfterMs: Int, startupGraceMs: Int) {
+        let defaults = UserDefaults(suiteName: groupIdentifier)
+        defaults?.set(checkIntervalMs, forKey: VPNUtils.watchdogCheckIntervalKey)
+        defaults?.set(staleAfterMs, forKey: VPNUtils.watchdogStaleAfterKey)
+        defaults?.set(startupGraceMs, forKey: VPNUtils.watchdogStartupGraceKey)
+        watchdogHeartbeat()
+        defaults?.set(true, forKey: VPNUtils.watchdogEnabledKey)
+    }
+
+    func watchdogHeartbeat() {
+        UserDefaults(suiteName: groupIdentifier)?.set(
+            Int64(Date().timeIntervalSince1970 * 1000), forKey: VPNUtils.watchdogHeartbeatKey)
+    }
+
+    func stopWatchdog() {
+        let defaults = UserDefaults(suiteName: groupIdentifier)
+        defaults?.set(false, forKey: VPNUtils.watchdogEnabledKey)
+        defaults?.removeObject(forKey: VPNUtils.watchdogHeartbeatKey)
+    }
+
     func getTraffictStats(){
         if let session = self.providerManager?.connection as? NETunnelProviderSession {
             do {

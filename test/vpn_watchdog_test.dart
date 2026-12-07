@@ -1,0 +1,71 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:openvpn_flutter/src/vpn_watchdog.dart';
+
+void main() {
+  group('vpnWatchdogShouldCut', () {
+    const staleAfterMs = 35000;
+    const startupGraceMs = 60000;
+    const armedAtMs = 1000000;
+
+    bool shouldCut(int nowMs, int? lastHeartbeatMs) => vpnWatchdogShouldCut(
+          nowMs: nowMs,
+          armedAtMs: armedAtMs,
+          lastHeartbeatMs: lastHeartbeatMs,
+          staleAfterMs: staleAfterMs,
+          startupGraceMs: startupGraceMs,
+        );
+
+    test('never cuts during the startup grace, even without heartbeat', () {
+      expect(shouldCut(armedAtMs, null), isFalse);
+      expect(shouldCut(armedAtMs + startupGraceMs - 1, null), isFalse);
+    });
+
+    test('cuts after the grace when no heartbeat was ever received', () {
+      expect(shouldCut(armedAtMs + startupGraceMs, null), isTrue);
+    });
+
+    test('keeps the tunnel while the heartbeat is fresh', () {
+      const now = armedAtMs + 120000;
+      expect(shouldCut(now, now - 10000), isFalse);
+      expect(shouldCut(now, now - staleAfterMs), isFalse);
+    });
+
+    test('cuts when the heartbeat is stale', () {
+      const now = armedAtMs + 120000;
+      expect(shouldCut(now, now - staleAfterMs - 1), isTrue);
+    });
+
+    test('a heartbeat in the future (clock change) is not stale', () {
+      const now = armedAtMs + 120000;
+      expect(shouldCut(now, now + 5000), isFalse);
+    });
+  });
+
+  group('VpnWatchdogConfig', () {
+    test('defaults check at most every 30 s and tolerate missed beats', () {
+      const config = VpnWatchdogConfig();
+      expect(
+          config.checkInterval, lessThanOrEqualTo(const Duration(seconds: 30)));
+      expect(config.staleAfter, greaterThan(config.heartbeatInterval * 3));
+      expect(config.validate, returnsNormally);
+      expect(config.toArguments(), {
+        'checkIntervalMs': 15000,
+        'staleAfterMs': 35000,
+        'startupGraceMs': 60000,
+      });
+    });
+
+    test('rejects a stale threshold too close to the heartbeat period', () {
+      const config = VpnWatchdogConfig(
+        heartbeatInterval: Duration(seconds: 20),
+        staleAfter: Duration(seconds: 30),
+      );
+      expect(config.validate, throwsArgumentError);
+    });
+
+    test('rejects non-positive periods', () {
+      const config = VpnWatchdogConfig(checkInterval: Duration.zero);
+      expect(config.validate, throwsArgumentError);
+    });
+  });
+}

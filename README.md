@@ -160,6 +160,21 @@ void disconnect(){
 }
 ```
 
+### Watchdog (Android, iOS)
+
+If the app crashes or is killed from the app switcher, the tunnel outlives it.
+Arm the watchdog once connected: the engine then sends a heartbeat every 10 s and
+the VPN side stops the tunnel when it is older than 35 s (checked every 15 s, no
+cut during the first 60 s). `disconnect()` disarms it. Off by default.
+
+```dart
+await openvpn.startWatchdog(); // or startWatchdog(config: VpnWatchdogConfig(...))
+```
+
+- Android: checked in the app process, which `OpenVPNService` keeps alive after the UI dies.
+- iOS: checked by the Network Extension, reading the App Group keys written by the
+  plugin; copy the watchdog part of `example/ios/VPNExtension/PacketTunnelProvider.swift`.
+
 # Publishing to Play Store and App Store
 
 ### Android
