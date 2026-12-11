@@ -110,10 +110,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     /// Règle identique au Dart (vpnWatchdogShouldCut) : instants en millisecondes.
+    /// Un signal antérieur au démarrage du tunnel (reste d'une session précédente) ne
+    /// compte pas : sans signal depuis le démarrage, coupure après la marge ; dès le
+    /// premier signal, coupure quand il a plus de staleAfterMs.
     static func watchdogShouldCut(nowMs: Int64, armedAtMs: Int64, lastHeartbeatMs: Int64?,
                                   staleAfterMs: Int64, startupGraceMs: Int64) -> Bool {
-        if nowMs - armedAtMs < startupGraceMs { return false }
-        guard let lastHeartbeatMs = lastHeartbeatMs else { return true }
+        guard let lastHeartbeatMs = lastHeartbeatMs, lastHeartbeatMs >= armedAtMs else {
+            return nowMs - armedAtMs >= startupGraceMs
+        }
         return nowMs - lastHeartbeatMs > staleAfterMs
     }
 

@@ -4,7 +4,9 @@
 /// L'application émet un signal de vie toutes les [heartbeatInterval] tant que
 /// le chien de garde est actif ; le côté VPN vérifie toutes les
 /// [checkInterval] et coupe le tunnel si le dernier signal date de plus de
-/// [staleAfter]. Pendant [startupGrace] après l'armement, aucune coupure.
+/// [staleAfter]. Tant qu'aucun signal n'a été reçu depuis l'armement, la
+/// coupure attend [startupGrace] ; dès le premier signal, la règle normale
+/// s'applique.
 class VpnWatchdogConfig {
   /// Période d'émission du signal de vie par l'application.
   static const Duration defaultHeartbeatInterval = Duration(seconds: 10);
@@ -15,7 +17,9 @@ class VpnWatchdogConfig {
   /// Âge au-delà duquel le signal est périmé (> 3 signaux manqués).
   static const Duration defaultStaleAfter = Duration(seconds: 35);
 
-  /// Marge après l'armement avant de juger (aucun signal encore reçu).
+  /// Marge après l'armement tant qu'aucun signal n'a été reçu (app qui n'a
+  /// pas encore armé le chien de garde). Couvre l'établissement du tunnel :
+  /// LavControl abandonne une connexion au bout de 45 s.
   static const Duration defaultStartupGrace = Duration(seconds: 60);
 
   final Duration heartbeatInterval;
@@ -53,6 +57,10 @@ class VpnWatchdogConfig {
 
 /// Règle de péremption, identique côté natif (Android `VpnWatchdog.shouldCut`,
 /// iOS `PacketTunnelProvider.watchdogShouldCut`) : instants en millisecondes.
+///
+/// Un signal antérieur à l'armement (reste d'une session précédente) ne compte
+/// pas : sans signal depuis l'armement, coupure après [startupGraceMs] ; sinon,
+/// coupure dès que le dernier signal a plus de [staleAfterMs].
 bool vpnWatchdogShouldCut({
   required int nowMs,
   required int armedAtMs,
@@ -60,7 +68,8 @@ bool vpnWatchdogShouldCut({
   required int staleAfterMs,
   required int startupGraceMs,
 }) {
-  if (nowMs - armedAtMs < startupGraceMs) return false;
-  if (lastHeartbeatMs == null) return true;
+  if (lastHeartbeatMs == null || lastHeartbeatMs < armedAtMs) {
+    return nowMs - armedAtMs >= startupGraceMs;
+  }
   return nowMs - lastHeartbeatMs > staleAfterMs;
 }

@@ -24,6 +24,37 @@ void main() {
       expect(shouldCut(armedAtMs + startupGraceMs, null), isTrue);
     });
 
+    test('the first heartbeat ends the grace: silence then cuts', () {
+      const firstBeat = armedAtMs + 5000;
+      expect(shouldCut(firstBeat + staleAfterMs, firstBeat), isFalse);
+      expect(shouldCut(firstBeat + staleAfterMs + 1, firstBeat), isTrue);
+      // Bien avant la fin de la marge de 60 s.
+      expect(
+          firstBeat + staleAfterMs + 1 - armedAtMs, lessThan(startupGraceMs));
+    });
+
+    test('a heartbeat written at arming time counts', () {
+      expect(shouldCut(armedAtMs + staleAfterMs + 1, armedAtMs), isTrue);
+    });
+
+    test('a heartbeat older than arming (previous session) is ignored', () {
+      const leftover = armedAtMs - 1000;
+      expect(shouldCut(armedAtMs + startupGraceMs - 1, leftover), isFalse);
+      expect(shouldCut(armedAtMs + startupGraceMs, leftover), isTrue);
+    });
+
+    test('app killed 8 s after start: cut within staleAfter + one check', () {
+      const checkIntervalMs = 15000;
+      const killAt = armedAtMs + 8000;
+      const lastBeat = killAt;
+      var tick = armedAtMs + checkIntervalMs;
+      while (!shouldCut(tick, lastBeat)) {
+        tick += checkIntervalMs;
+      }
+      expect(tick - killAt, lessThanOrEqualTo(staleAfterMs + checkIntervalMs));
+      expect(tick - killAt, lessThan(startupGraceMs - 8000));
+    });
+
     test('keeps the tunnel while the heartbeat is fresh', () {
       const now = armedAtMs + 120000;
       expect(shouldCut(now, now - 10000), isFalse);

@@ -15,7 +15,8 @@ import android.util.Log;
  * service : pas de stockage partagé ni d'IPC. Si le processus entier meurt (crash natif),
  * OpenVPNService et le binaire openvpn (même groupe de processus) meurent avec lui.
  *
- * Règle identique au Dart (vpn_watchdog.dart, vpnWatchdogShouldCut).
+ * Règle identique au Dart (vpn_watchdog.dart, vpnWatchdogShouldCut). L'armement vient de l'app
+ * vivante et compte comme premier signal : la marge de démarrage ne joue donc pas ici.
  */
 final class VpnWatchdog {
     private static final String TAG = "OpenVPNWatchdog";
@@ -41,8 +42,9 @@ final class VpnWatchdog {
 
     static boolean shouldCut(long nowMs, long armedAtMs, Long lastHeartbeatMs,
                              long staleAfterMs, long startupGraceMs) {
-        if (nowMs - armedAtMs < startupGraceMs) return false;
-        if (lastHeartbeatMs == null) return true;
+        if (lastHeartbeatMs == null || lastHeartbeatMs < armedAtMs) {
+            return nowMs - armedAtMs >= startupGraceMs;
+        }
         return nowMs - lastHeartbeatMs > staleAfterMs;
     }
 

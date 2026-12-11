@@ -164,8 +164,9 @@ void disconnect(){
 
 If the app crashes or is killed from the app switcher, the tunnel outlives it.
 Arm the watchdog once connected: the engine then sends a heartbeat every 10 s and
-the VPN side stops the tunnel when it is older than 35 s (checked every 15 s, no
-cut during the first 60 s). `disconnect()` disarms it. Off by default.
+the VPN side stops the tunnel when it is older than 35 s (checked every 15 s;
+until a first heartbeat newer than the tunnel start arrives, it waits 60 s).
+`disconnect()` disarms it. Off by default.
 
 ```dart
 await openvpn.startWatchdog(); // or startWatchdog(config: VpnWatchdogConfig(...))
